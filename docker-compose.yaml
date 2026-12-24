@@ -33,7 +33,7 @@ services:
       context: .
       dockerfile: tc31-xar-base/Dockerfile
       args:
-        EXTRA_PACKAGES: "tc31-xar-um tf5000-nc-ptp-xar adstool"
+        EXTRA_PACKAGES: "tc31-xar-um libtcrte adstool tf5000-nc-ptp-xar"
       secrets:
         - apt
       network: host
