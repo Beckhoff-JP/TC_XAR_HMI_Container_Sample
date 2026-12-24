@@ -1,0 +1,113 @@
+networks:
+  container-network:
+    name: container-network
+    ipam:
+      driver: default
+      config:
+        - subnet: 192.168.20.0/24
+          gateway: 192.168.20.1
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:latest
+    container_name: mosquitto
+    hostname: mosquitto
+    ports:
+      - "1883:1883"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 1883 -t '$$SYS/broker/version' -C 1 -W 5 >/dev/null 2>&1"]
+      start_period: 5s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    volumes:
+      - ./simple-mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks:
+      container-network:
+        ipv4_address: 192.168.20.2
+
+  tc31-xar:
+    image: tc31-xar-motion:latest
+    build:
+      context: .
+      dockerfile: tc31-xar-base/Dockerfile
+      args:
+        EXTRA_PACKAGES: "tc31-xar-um tf5000-nc-ptp-xar adstool"
+      secrets:
+        - apt
+      network: host
+    container_name: tc31-xar
+    hostname: tc31-xar
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "tcadstool", "127.0.0.1.1.1", "state"]
+      start_period: 5s
+      interval: 10s
+      retries: 3
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    privileged: true
+    ports:
+      - 2010:2010
+      - 2020:2020
+    volumes:
+      - /dev/hugepages:/dev/hugepages:rw
+      - ./tc31-xar-base/SysStartupState.reg:/etc/TwinCAT/3.1/Target/RegFiles/SysStartupState.reg  
+      - ./tc31-xar-base/License:/etc/TwinCAT/3.1/Target/License
+      - ./tc31-xar-base/Boot:/etc/TwinCAT/3.1/Boot
+    networks:
+      container-network:
+        ipv4_address: 192.168.20.3
+    environment:
+      # ADS route settings (for dynamic StaticRoutes.xml generation)
+      # 1. AMS Net ID of this container
+      - AMS_NET_ID=15.15.15.15.1.1
+      # Mosquitto broker IP address or service name (use IPv4 if DNS resolution fails in ADS router)
+      - MQTT_BROKER=mosquitto
+      - MQTT_PORT=1883
+      - MQTT_TOPIC=AdsOverMqtt
+      - MQTT_ROUTE_NAME=MQTT_Route
+    shm_size: '256m'
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+ 
+  tc31-hmi:
+    image: tc31-hmi:latest
+    build:
+      context: .
+      dockerfile: tc31-hmi-base/Dockerfile
+      args:
+        EXTRA_PACKAGES: "tf2000-hmi-server tf2000-hmi-server-net tf2000-hmi-server-net-api-1 tf2000-hmi-server-net-api-2 tf2000-hmi-server-net-api-3"
+      secrets:
+        - apt
+      network: host
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f TcHmiSrv || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    container_name: tc31-hmi
+    network_mode: "service:tc31-xar"
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      tc31-xar:
+        condition: service_healthy
+    privileged: true
+    volumes:
+      - ./tc31-hmi-base/data:/var/lib/tchmisrv
+      - ./tc31-hmi-base/conf:/persist-conf
+    environment:
+      # TF2000 initial administrator password
+      - HMI_ADMIN_PASSWORD=1
+      - ALLOWED_ORIGINS=["^http://.+:2010", "^https://.+:2020"]
+
+secrets:
+  apt:
+    file: ./apt-config/bhf.conf
