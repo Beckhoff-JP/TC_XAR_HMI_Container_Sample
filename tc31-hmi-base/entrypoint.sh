@@ -51,19 +51,32 @@ find . -type f -iname "*.config.json" | while read -r rel_path; do
     fi
 done
 
-# 5. Ensure storage directory exists and fix ownership
+# 5. Ensure storage directory exists
 mkdir -p "$HMI_INSTANCE_DIR"
-chown -R tchmisrv:tchmisrv /var/lib/tchmisrv "$HMI_BASE_DIR" "$PERSIST_CONF_DIR"
 
-# 6. Initialize TF2000 HMI Server on first run only
-if [ -z "$(ls -A "$HMI_INSTANCE_DIR" 2>/dev/null)" ]; then
-    echo "Initializing TF2000 HMI Server in ${HMI_INSTANCE_DIR}..."
-    su -s /bin/sh tchmisrv -c "/usr/bin/TcHmiSrv \
-        --storageDir=\"$HMI_INSTANCE_DIR\" \
-        --initialize \
-        --password=\"${HMI_ADMIN_PASSWORD:-1}\" \
-        --endpoint=\"${HMI_HTTP_ENDPOINT:-http://0.0.0.0:2010}\" \
-        --endpoint=\"${HMI_HTTPS_ENDPOINT:-https://0.0.0.0:2020}\""
+# 6. Restore master storage.db if available on first run, otherwise initialize fresh
+if [ ! -f "${HMI_INSTANCE_DIR}/storage.db" ]; then
+    if [ -f "${PERSIST_CONF_DIR}/storage.db" ]; then
+        echo "Restoring master storage.db from ${PERSIST_CONF_DIR}..."
+        cp "${PERSIST_CONF_DIR}/storage.db" "${HMI_INSTANCE_DIR}/storage.db"
+        chown -R tchmisrv:tchmisrv /var/lib/tchmisrv "$HMI_BASE_DIR" "$PERSIST_CONF_DIR"
+
+        echo "Regenerating unique HTTPS certificate for this host..."
+        su -s /bin/sh tchmisrv -c "/usr/bin/TcHmiSrv \
+            --storageDir=\"$HMI_INSTANCE_DIR\" \
+            --regenerateCertificate"
+    else
+        echo "Initializing fresh TF2000 HMI Server in ${HMI_INSTANCE_DIR}..."
+        chown -R tchmisrv:tchmisrv /var/lib/tchmisrv "$HMI_BASE_DIR" "$PERSIST_CONF_DIR"
+        su -s /bin/sh tchmisrv -c "/usr/bin/TcHmiSrv \
+            --storageDir=\"$HMI_INSTANCE_DIR\" \
+            --initialize \
+            --password=\"${HMI_ADMIN_PASSWORD:-1}\" \
+            --endpoint=\"${HMI_HTTP_ENDPOINT:-http://0.0.0.0:2010}\" \
+            --endpoint=\"${HMI_HTTPS_ENDPOINT:-https://0.0.0.0:2020}\""
+    fi
+else
+    chown -R tchmisrv:tchmisrv /var/lib/tchmisrv "$HMI_BASE_DIR" "$PERSIST_CONF_DIR"
 fi
 
 # 7. Apply ALLOWED_ORIGINS if specified
@@ -74,20 +87,19 @@ if [ -n "$ALLOWED_ORIGINS" ]; then
         --setConfig='ALLOWED_ORIGINS=${ALLOWED_ORIGINS}'"
 fi
 
-# Function to sync newly added extension directories and *.config.json files to PERSIST_CONF_DIR
-sync_new_items() {
-    echo "Syncing newly generated extensions and configs to ${PERSIST_CONF_DIR}..."
-    # Sync any new top-level directories not in base_items.list
+# Function to sync newly added extensions, configs, and updated storage.db back to PERSIST_CONF_DIR
+sync_to_persist() {
+    echo "Syncing extensions, configs, and storage.db to ${PERSIST_CONF_DIR}..."
     for item in "$HMI_BASE_DIR"/*; do
         [ -e "$item" ] || continue
         name="$(basename "$item")"
         [ "$name" = "www" ] && continue
         if [ -d "$item" ] && [ ! -L "$item" ] && ! grep -qx "$name" "${DEFAULTS_DIR}/base_items.list" 2>/dev/null; then
+            rm -rf "${PERSIST_CONF_DIR}/${name}"
             cp -r "$item" "${PERSIST_CONF_DIR}/${name}"
         fi
     done
 
-    # Sync any new *.config.json inside standard directories
     cd "$HMI_BASE_DIR"
     find . -type f -iname "*.config.json" | while read -r rel_path; do
         rel_path="${rel_path#./}"
@@ -96,16 +108,20 @@ sync_new_items() {
             cp "${HMI_BASE_DIR}/${rel_path}" "${PERSIST_CONF_DIR}/${rel_path}"
         fi
     done
+
+    if [ -f "${HMI_INSTANCE_DIR}/storage.db" ]; then
+        cp "${HMI_INSTANCE_DIR}/storage.db" "${PERSIST_CONF_DIR}/storage.db"
+    fi
 }
 
-# Trap SIGTERM/SIGINT to stop TcHmiSrv cleanly and save changes
+# Trap SIGTERM/SIGINT to stop TcHmiSrv cleanly and persist state
 cleanup() {
     echo "Stopping TcHmiSrv..."
     pkill -TERM -x TcHmiSrv 2>/dev/null || true
     if [ -n "$SRV_PID" ]; then
         wait "$SRV_PID" 2>/dev/null || true
     fi
-    sync_new_items
+    sync_to_persist
     exit 0
 }
 trap cleanup TERM INT
