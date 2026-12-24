@@ -43,6 +43,22 @@ Dockerがインストールされていない場合は、次のドキュメン�
 
 [https://beckhoff-jp.github.io/TwinCATHowTo/linux/twincat_container/install_docker.html](https://beckhoff-jp.github.io/TwinCATHowTo/linux/twincat_container/install_docker.html)
 
+### ホスト側のサービス停止
+
+コンテナ側でサービスするため、ホスト側のTwinCAT XARと、TwinCAT HMIサーバのサービスはあらかじめ停止しておきます。
+
+**XARサービスの停止**  
+```bash
+sudo systemctl disable --now TcSystemServiceUm
+```
+
+**HMIサービスの停止**  
+```bash
+sudo systemctl disable --now TcHmiSrv
+```
+
+
+
 ### Docker関連ファイルの配置と初期設定  
 
 Beckhoff RT LinuxがインストールされたIPCの `/opt` 以下にGithubの本リポジトリをクローンします。
@@ -70,13 +86,13 @@ password MyBeckhoff パスワード
     
 **docker-compose.yaml**  
 ***services::tc31-xar::build::EXTRA_PACKAGES***  
-EXTRA_PACAGESでインストールしたいTwinCATパッケージを空白区切りで定義します。どのようなパッケージがあるかは、`sudo apt-cache search TwinCAT` で調べてください。なお、`tc31-xar-um`と`adstool`は必須です。
+EXTRA_PACAGESでインストールしたいTwinCATパッケージを空白区切りで定義します。どのようなパッケージがあるかは、`sudo apt-cache search TwinCAT` で調べてください。なお、`tc31-xar-um`と`adstool`と `libtcrte` は必須です。
 ```yaml
 services:
   tc31-xar:
     build:
       args:
-        EXTRA_PACKAGES: "tc31-xar-um tf5000-nc-ptp-xar adstool"
+        EXTRA_PACKAGES: "tc31-xar-um libtcrte adstool tf5000-nc-ptp-xar"
 ```
 ***services::tc31-xar::environment***  
 ADS通信に関する設定を行います。
@@ -156,7 +172,7 @@ TwinCAT XAE上からADS-over-MQTTを設定する設定手順は以下をご参�
 
 [https://beckhoff-jp.github.io/TwinCATHowTo/ads/ads_over_mqtt_xae.html#xae-ads-over-mqtt-gui-setting](https://beckhoff-jp.github.io/TwinCATHowTo/ads/ads_over_mqtt_xae.html#xae-ads-over-mqtt-gui-setting)
 
-### プロジェクトの反映
+### プロジェクトのデプロイ
 
 **TwinCAT XAR**  
 1. ターゲットを `Um- tc-xar` へ変更します。
@@ -177,11 +193,28 @@ TwinCAT XAE上からADS-over-MQTTを設定する設定手順は以下をご参�
    接続に成功すると、`Connection attempt successful.` と表示されます。
 5. `Publish` を押してデプロイ
 
+### tc31-hmi サービスの再起動
+
+TwinCAT HMIコンテナは、コンテナの停止処理時に初期状態からユーザプロジェクトを書き込んだことで発生した差分のファイルをバックアップする動作が働きます。このバックアップを取っておくことで、イメージのアップグレード時にコンテナボリュームを初期化してもプロジェクトデータを復活させることができます。
+
+このため、プロジェクトデータ書き込み後は、必ずいちどコンテナを停止、再開させる必要があります。次のコマンドを実行してください。
+
+```bash
+cd /opt/TC_XAR_HMI_Container_Sample
+sudo docker compose restart tc31-hmi
+```
+
 ## プロジェクトのアップグレード手順
 
-いちど導入手順を実行すると、基本的なビルド、およびプロジェクトのデプロイが完了しています。そのあと、各レベル毎に
+コンテナ稼働後もプロジェクトデータの改変は発生します。これらは次の2つのレベルに分けられます。
 
-### コンテナのイメージそのものをアップグレード
+**コンテナイメージ**  
+コンテナの中に含まれるtc31-xar-umやTF2000サーバ等のパッケージアップデート、debianのパッケージのアップデートなどセキュリティ脆弱性を含むバージョンアップなどが不定期に発生します。これらを反映するためにはコンテナイメージから更新する必要があります。
+
+**TwinCATプロジェクトデータ**  
+TwinCAT XARのプロジェクトデータや、HMIの作画データなど、TwinCAT XAE上で生成したデータの更新です。
+
+### コンテナのイメージのアップグレード
 
 コンテナイメージには、TwinCAT XAE本体、追加パッケージ、TwinCAT HMI サーバなどのaptパッケージが含まれ、ベースとなる debian trixie などのイメージ環境もDcokerのイメージレジストリに登録されるものがあり、これらは不定期でバージョンアップされます。まずは、次のコマンドで現在インストールされているバージョンと、アップグレード可能なバージョンを一覧してください。
 
@@ -240,7 +273,7 @@ sudo docker compose up -d
 > [!note]
 > `build` を行うとインターネットに接続してDockerレジストリやaptリポジトリへ接続した上でイメージを作成します。作成したコンテナイメージをファイル化して展開する場合は、`docker save` や `docker load` を使用してください。 
 
-### TwinCAT XAE や、TwinCAT HMIのアップグレード
+### TwinCATプロジェクトデータのアップグレード
 
 他のコンテナ環境で十分にテストしたプロジェクトデータを配布してIPC上でアップグレードするには、`tc31-xar-base/Boot` および、 `tc31-hmi-base/conf` をそのまま移植してください。そのあと、
 
