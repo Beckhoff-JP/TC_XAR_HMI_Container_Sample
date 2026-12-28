@@ -54,9 +54,9 @@ services:
       - 2020:2020
     volumes:
       - /dev/hugepages:/dev/hugepages:rw
-      - ./tc31-xar-base/SysStartupState.reg:/etc/TwinCAT/3.1/Target/RegFiles/SysStartupState.reg  
-      - ./tc31-xar-base/License:/etc/TwinCAT/3.1/Target/License
-      - ./tc31-xar-base/Boot:/etc/TwinCAT/3.1/Boot
+      - ./config/tc31-xar/SysStartupState.reg:/etc/TwinCAT/3.1/Target/RegFiles/SysStartupState.reg  
+      - ./persist/tc31-xar/License:/etc/TwinCAT/3.1/Target/License
+      - ./config/tc31-xar/Boot:/etc/TwinCAT/3.1/Boot
     networks:
       container-network:
         ipv4_address: 192.168.20.3
@@ -101,8 +101,8 @@ services:
         condition: service_healthy
     privileged: true
     volumes:
-      - ./tc31-hmi-base/data:/var/lib/tchmisrv
-      - ./tc31-hmi-base/conf:/persist-conf
+      - ./persist/tc31-hmi/data:/var/lib/tchmisrv
+      - ./config/tc31-hmi/conf:/persist-conf
     environment:
       # TF2000 initial administrator password
       - HMI_ADMIN_PASSWORD=1
