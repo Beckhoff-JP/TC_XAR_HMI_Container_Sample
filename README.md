@@ -185,7 +185,7 @@ TwinCAT XAE上からADS-over-MQTTを設定する設定手順は以下をご参�
 2. `New` を押して接続プロファイル名を指定してOKボタンを押します。
   ![alt text](assets/hmi_publish_profilename.png)
 3.  接続設定項目を入力  
-   ![alt text](image.png)
+   ![alt text](assets/hmi_publish_window.png)
     * Server: TwinCAT HMIサーバが稼働しているIPCのIPアドレスまたはホスト名
     * Password: docker-compose.yaml の `HMI_ADMIN_PASSWORD` で指定したパスワード
     * Certificate(Opt): SSL/TLSで接続する（https）のため、自己署名証明書または、認証局から得た証明書をアップロードしたものを選択  
